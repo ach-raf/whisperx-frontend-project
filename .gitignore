@@ -1,0 +1,17 @@
+# Secrets — never commit
+.env
+
+# Virtualenv
+.venv/
+
+# Model + output caches (large, regenerable)
+models/
+transcripts/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+build/
+dist/
