@@ -8,8 +8,10 @@ import tempfile
 
 import streamlit as st
 
-from . import models, outputs
-from .engine import TranscriptionEngine
+# Absolute imports: `streamlit run src/whisperx_project/ui.py` executes this
+# file as a standalone script (no package context), so relative `from .` fails.
+from whisperx_project import models, outputs
+from whisperx_project.engine import TranscriptionEngine
 
 
 def get_engine(settings: dict) -> TranscriptionEngine:
@@ -59,6 +61,7 @@ def main():
         compute_type = st.selectbox("Compute type", ["float16", "int8", "float32"], index=0)
         diarize = st.checkbox("Speaker diarization", value=True)
         align = st.checkbox("Word alignment", value=True)
+        resegment = st.checkbox("Re-segment subtitles (recommended)", value=True)
         min_speakers = max_speakers = None
         if diarize:
             col1, col2 = st.columns(2)
@@ -103,7 +106,7 @@ def main():
         )
 
         tab_srt, tab_json = st.tabs(["SRT", "JSON"])
-        srt_text = outputs.to_srt(result)
+        srt_text = outputs.to_srt(result, resegment=resegment)
         json_text = outputs.to_json(result)
         with tab_srt:
             st.code(srt_text, language="text")

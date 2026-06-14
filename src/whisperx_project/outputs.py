@@ -71,17 +71,20 @@ def _wrap_words(
 
     if max_lines >= 2:
         first_budget = max_chars_per_line - len(prefix)
-        best: tuple[int, int] | None = None  # (score, split_index)
+        half = len(full) // 2
+        best: tuple[int, int, int] | None = None  # (score, balance, split_index)
         for k in range(1, len(words)):
-            if len(" ".join(texts[:k])) > first_budget:
+            first_len = len(" ".join(texts[:k]))
+            if first_len > first_budget:
                 break
             if max_lines == 2 and len(" ".join(texts[k:])) > max_chars_per_line:
                 continue  # remainder would not fit on a single line
             score = _score_split(words, k)
-            if best is None or score > best[0]:
-                best = (score, k)
+            balance = -abs(first_len - half)  # higher = closer to midpoint = better
+            if best is None or (score, balance) > (best[0], best[1]):
+                best = (score, balance, k)
         if best is not None:
-            k = best[1]
+            k = best[2]
             first = prefix + " ".join(texts[:k])
             rest = _wrap_words(words[k:], None, max_chars_per_line, max_lines - 1)
             return [first] + rest
@@ -138,28 +141,223 @@ def _greedy_wrap(
     return lines
 
 
-def to_srt(result: dict) -> str:
-    cues = []
-    for index, seg in enumerate(result.get("segments", []), start=1):
-        start = format_ts(seg.get("start", 0.0))
-        end = format_ts(seg.get("end", 0.0))
-        speaker = seg.get("speaker")
-        text = (seg.get("text") or "").strip()
-        if speaker:
-            text = f"[{speaker}] {text}" if text else f"[{speaker}]"
-        cues.append(f"{index}\n{start} --> {end}\n{text}")
-    return "\n\n".join(cues) + ("\n" if cues else "")
+# --- re-segmentation ---
+
+
+def _is_sentence_end(word: dict) -> bool:
+    t = (word.get("word") or "").rstrip()
+    return bool(t) and t[-1] in ".!?"
+
+
+def _cur_chars(words: list[dict]) -> int:
+    return len(" ".join(w["word"] for w in words))
+
+
+def _span(words: list[dict]) -> float:
+    start = words[0].get("start") or 0.0
+    end = words[-1].get("end") or 0.0
+    return end - start
+
+
+def _cue_speaker(words: list[dict]) -> str | None:
+    for w in words:
+        if w.get("speaker"):
+            return w["speaker"]
+    return None
+
+
+def _finalize_cue(
+    words: list[dict], max_chars_per_line: int, max_lines: int, min_duration: float
+) -> dict:
+    start = words[0].get("start") or 0.0
+    end = words[-1].get("end") or start
+    if end - start < min_duration:
+        end = start + min_duration
+    speaker = _cue_speaker(words)
+    return {
+        "start": start,
+        "end": end,
+        "lines": _wrap_words(words, speaker, max_chars_per_line, max_lines),
+        "speaker": speaker,
+    }
+
+
+def _passthrough_cue(seg: dict) -> dict:
+    text = (seg.get("text") or "").strip()
+    speaker = seg.get("speaker")
+    if speaker:
+        line = f"[{speaker}] {text}" if text else f"[{speaker}]"
+    else:
+        line = text
+    return {
+        "start": seg.get("start") or 0.0,
+        "end": seg.get("end") or 0.0,
+        "lines": [line] if line else [],
+        "speaker": speaker,
+    }
+
+
+def _resegment(
+    result: dict,
+    *,
+    max_chars_per_line: int,
+    max_lines: int,
+    max_duration: float,
+    min_duration: float,
+    gap_threshold: float,
+) -> list[dict]:
+    cues: list[dict] = []
+    cur: list[dict] = []
+    cur_speaker: str | None = None  # first non-None speaker seen in cur
+
+    def flush() -> None:
+        nonlocal cur, cur_speaker
+        if cur:
+            cues.append(_finalize_cue(cur, max_chars_per_line, max_lines, min_duration))
+        cur = []
+        cur_speaker = None
+
+    for seg in result.get("segments", []):
+        raw_words = seg.get("words") or []
+        if not raw_words:
+            pc = _passthrough_cue(seg)
+            if pc["lines"]:
+                cues.append(pc)
+            continue
+        for raw in raw_words:
+            text = (raw.get("word") or "").strip()
+            if not text:
+                continue
+            w = {
+                "word": text,
+                "start": raw.get("start"),
+                "end": raw.get("end"),
+                "speaker": raw.get("speaker"),
+            }
+            if cur:
+                prev = cur[-1]
+                speaker_change = bool(
+                    cur_speaker and w["speaker"] and cur_speaker != w["speaker"]
+                )
+                big_gap = bool(
+                    prev.get("end") is not None
+                    and w["start"] is not None
+                    and (w["start"] - prev["end"]) > gap_threshold
+                )
+                sentence_break = _is_sentence_end(prev) and _cur_chars(cur) >= max_chars_per_line
+                too_long = _cur_chars(cur + [w]) > max_chars_per_line * max_lines
+                too_long_dur = _span(cur + [w]) > max_duration
+                if speaker_change or big_gap or sentence_break or too_long or too_long_dur:
+                    flush()
+            if not cur:
+                cur_speaker = w["speaker"]
+            elif cur_speaker is None and w["speaker"]:
+                cur_speaker = w["speaker"]
+            cur.append(w)
+    flush()
+
+    # clamp any min-duration padding so cues never overlap their successor
+    for i in range(len(cues) - 1):
+        if cues[i]["end"] > cues[i + 1]["start"]:
+            cues[i]["end"] = cues[i + 1]["start"]
+    return cues
+
+
+def resegment(
+    result: dict,
+    *,
+    max_chars_per_line: int = 42,
+    max_lines: int = 2,
+    max_duration: float = 7.0,
+    min_duration: float = 1.0,
+    gap_threshold: float = 0.75,
+) -> list[dict]:
+    """Re-cut WhisperX segments into broadcast-style subtitle cues.
+
+    Returns a list of ``{"start", "end", "lines", "speaker"}`` cues.
+    """
+    return _resegment(
+        result,
+        max_chars_per_line=max_chars_per_line,
+        max_lines=max_lines,
+        max_duration=max_duration,
+        min_duration=min_duration,
+        gap_threshold=gap_threshold,
+    )
+
+
+def _raw_cues(result: dict) -> list[dict]:
+    """One cue per WhisperX segment, verbatim (the legacy / --raw-segments path)."""
+    return [_passthrough_cue(seg) for seg in result.get("segments", [])]
+
+
+def to_srt(
+    result: dict,
+    *,
+    resegment: bool = True,
+    max_chars_per_line: int = 42,
+    max_lines: int = 2,
+    max_duration: float = 7.0,
+    min_duration: float = 1.0,
+    gap_threshold: float = 0.75,
+) -> str:
+    """Render ``result`` as an SRT string.
+
+    By default, segments are re-cut into well-formed cues (see :func:`resegment`).
+    Pass ``resegment=False`` for the legacy one-cue-per-segment output.
+    """
+    if resegment:
+        cues = _resegment(
+            result,
+            max_chars_per_line=max_chars_per_line,
+            max_lines=max_lines,
+            max_duration=max_duration,
+            min_duration=min_duration,
+            gap_threshold=gap_threshold,
+        )
+    else:
+        cues = _raw_cues(result)
+
+    blocks = []
+    for index, cue in enumerate(cues, start=1):
+        body = "\n".join(cue["lines"])
+        blocks.append(f"{index}\n{format_ts(cue['start'])} --> {format_ts(cue['end'])}\n{body}")
+    return "\n\n".join(blocks) + ("\n" if blocks else "")
 
 
 def to_json(result: dict) -> str:
     return json.dumps(result, indent=2, ensure_ascii=False)
 
 
-def write_outputs(result: dict, base_path: str | Path) -> tuple[Path, Path]:
-    """Write <base>.srt and <base>.json. Returns (srt_path, json_path)."""
+def write_outputs(
+    result: dict,
+    base_path: str | Path,
+    *,
+    resegment: bool = True,
+    max_chars_per_line: int = 42,
+    max_lines: int = 2,
+    max_duration: float = 7.0,
+    min_duration: float = 1.0,
+    gap_threshold: float = 0.75,
+) -> tuple[Path, Path]:
+    """Write <base>.srt and <base>.json. Returns (srt_path, json_path).
+
+    SRT formatting kwargs are forwarded to :func:`to_srt`.
+    """
     base = Path(base_path)
     srt_path = base.with_suffix(".srt")
     json_path = base.with_suffix(".json")
-    srt_path.write_text(to_srt(result), encoding="utf-8")
+    srt_path.write_text(
+        to_srt(
+            result,
+            resegment=resegment,
+            max_chars_per_line=max_chars_per_line,
+            max_lines=max_lines,
+            max_duration=max_duration,
+            min_duration=min_duration,
+            gap_threshold=gap_threshold,
+        ),
+        encoding="utf-8",
+    )
     json_path.write_text(to_json(result), encoding="utf-8")
     return srt_path, json_path

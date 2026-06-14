@@ -24,6 +24,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-speakers", type=int)
     parser.add_argument("--max-speakers", type=int)
     parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--raw-segments", action="store_true", help="Disable subtitle re-segmentation (one cue per WhisperX segment).")
+    parser.add_argument("--max-chars", type=int, default=42, help="Max characters per subtitle line (default 42).")
+    parser.add_argument("--max-lines", type=int, default=2, help="Max lines per subtitle cue (default 2).")
+    parser.add_argument("--max-duration", type=float, default=7.0, help="Max cue duration in seconds (default 7.0).")
     parser.add_argument("--output-dir", default=str(config.TRANSCRIPTS_DIR))
     return parser
 
@@ -86,7 +90,14 @@ def main(argv=None) -> int:
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     base = out_dir / Path(args.audio).stem
-    srt_path, json_path = outputs.write_outputs(result, base)
+    srt_path, json_path = outputs.write_outputs(
+        result,
+        base,
+        resegment=not args.raw_segments,
+        max_chars_per_line=args.max_chars,
+        max_lines=args.max_lines,
+        max_duration=args.max_duration,
+    )
 
     print(f"Done. language={result['language']}  duration={result['duration']}s")
     print(f"  SRT:  {srt_path}")
