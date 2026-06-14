@@ -1,0 +1,119 @@
+"""Thin Streamlit test harness over TranscriptionEngine. Run:
+    uv run streamlit run src/whisperx_project/ui.py
+"""
+from __future__ import annotations
+
+import json
+import tempfile
+
+import streamlit as st
+
+from . import models, outputs
+from .engine import TranscriptionEngine
+
+
+def get_engine(settings: dict) -> TranscriptionEngine:
+    cache_key = (
+        settings["model"],
+        settings["device"],
+        settings["compute_type"],
+        settings["diarize"],
+        settings["align"],
+        settings["language"],
+    )
+    engine = st.session_state.get("_engine")
+    if engine is None or st.session_state.get("_engine_key") != cache_key:
+        engine = TranscriptionEngine(
+            model=settings["model"],
+            device=settings["device"] or None,
+            compute_type=settings["compute_type"] or None,
+            language=settings["language"] or None,
+            diarize=settings["diarize"],
+            align=settings["align"],
+        )
+        st.session_state["_engine"] = engine
+        st.session_state["_engine_key"] = cache_key
+    return engine
+
+
+def main():
+    st.set_page_config(page_title="WhisperX", layout="centered")
+    st.title("WhisperX Transcriber")
+
+    with st.sidebar:
+        st.header("Settings")
+        model_keys = list(models.MODEL_REGISTRY)
+        default_idx = model_keys.index(models.DEFAULT_MODEL)
+        model = st.selectbox(
+            "Model",
+            model_keys,
+            index=default_idx,
+            format_func=lambda k: models.get_model(k).display
+            + ("" if models.is_downloaded(k) else "  (needs download)"),
+        )
+        auto = st.checkbox("Auto-detect language", value=True)
+        language = None
+        if not auto:
+            language = st.text_input("Language code (e.g. en, fr, de)", value="en")
+        device = st.selectbox("Device", ["cuda", "cpu"], index=0)
+        compute_type = st.selectbox("Compute type", ["float16", "int8", "float32"], index=0)
+        diarize = st.checkbox("Speaker diarization", value=True)
+        align = st.checkbox("Word alignment", value=True)
+        min_speakers = max_speakers = None
+        if diarize:
+            col1, col2 = st.columns(2)
+            with col1:
+                min_speakers = st.number_input("Min speakers", 0, 20, 0)
+            with col2:
+                max_speakers = st.number_input("Max speakers", 0, 20, 0)
+
+    uploaded = st.file_uploader(
+        "Audio/video file", type=["wav", "mp3", "m4a", "flac", "mp4", "mkv"]
+    )
+
+    if uploaded is not None and st.button("Transcribe", type="primary"):
+        suffix = "." + uploaded.name.rsplit(".", 1)[-1]
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+            tmp.write(uploaded.getvalue())
+            tmp_path = tmp.name
+
+        settings = {
+            "model": model,
+            "device": device,
+            "compute_type": compute_type,
+            "diarize": diarize,
+            "align": align,
+            "language": language,
+        }
+        try:
+            with st.spinner("Loading model + transcribing (first run downloads the model)..."):
+                engine = get_engine(settings)
+                result = engine.transcribe(
+                    tmp_path,
+                    min_speakers=min_speakers or None,
+                    max_speakers=max_speakers or None,
+                )
+        except Exception as exc:
+            st.error(f"Transcription failed: {exc}")
+            return
+
+        st.success(
+            f"Done - language: {result['language']}, duration: {result['duration']}s, "
+            f"{len(result['segments'])} segments"
+        )
+
+        tab_srt, tab_json = st.tabs(["SRT", "JSON"])
+        srt_text = outputs.to_srt(result)
+        json_text = outputs.to_json(result)
+        with tab_srt:
+            st.code(srt_text, language="text")
+            st.download_button("Download SRT", srt_text, file_name="transcript.srt", mime="text/plain")
+        with tab_json:
+            st.json(json.loads(json_text))
+            st.download_button(
+                "Download JSON", json_text, file_name="transcript.json", mime="application/json"
+            )
+
+
+if __name__ == "__main__":
+    main()
