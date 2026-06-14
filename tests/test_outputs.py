@@ -3,6 +3,59 @@ import json
 import pytest
 
 from whisperx_project import outputs
+from whisperx_project.outputs import _wrap_words
+
+
+def _w(word, start=0.0, end=1.0, speaker=None):
+    return {"word": word, "start": start, "end": end, "speaker": speaker}
+
+
+def test_wrap_fits_one_line():
+    words = [_w("Hello"), _w("world.")]
+    assert _wrap_words(words, None, 42, 2) == ["Hello world."]
+
+
+def test_wrap_one_line_with_speaker_prefix_in_budget():
+    words = [_w("Hello"), _w("world.")]
+    # "[SPEAKER_00] Hello world." is 26 chars, fits in 42
+    assert _wrap_words(words, "SPEAKER_00", 42, 2) == ["[SPEAKER_00] Hello world."]
+
+
+def test_wrap_two_lines_prefers_clause_break():
+    # 14 words, ~78 chars -> needs 2 lines. Break should land after the comma
+    # (a clause break) rather than mid-phrase.
+    sentence = "I went to the store, and then I walked back home again today."
+    words = [_w(tok) for tok in sentence.split()]
+    lines = _wrap_words(words, None, 42, 2)
+    assert len(lines) == 2
+    assert all(len(ln) <= 42 for ln in lines)
+    assert " ".join(lines) == sentence
+    # the comma ends up at the end of line 1 (clause break preferred)
+    assert lines[0].rstrip().endswith(",")
+
+
+def test_wrap_avoids_orphan_last_line():
+    # Sentence where a naive split would leave 1 word on line 2.
+    sentence = "a b c d e f g h i j k l m n o p q r s t u v w x y z now"
+    words = [_w(tok) for tok in sentence.split()]
+    lines = _wrap_words(words, None, 42, 2)
+    assert len(lines) == 2
+    # last line must not be a 1-2 word orphan when a better split exists
+    assert len(lines[1].split()) > 2
+
+
+def test_wrap_overlong_word_stays_intact():
+    # A single word longer than the budget is not split; it overflows on its own line.
+    words = [_w("antidisestablishmentarianism" * 2)]
+    lines = _wrap_words(words, None, 42, 2)
+    assert lines == ["antidisestablishmentarianism" * 2]
+
+
+def test_wrap_respects_max_lines():
+    # Many short words: with max_lines=1 everything lands on one overflowing line.
+    words = [_w(t) for t in "one two three four five six seven eight nine ten".split()]
+    lines = _wrap_words(words, None, 42, 1)
+    assert len(lines) == 1
 
 
 @pytest.fixture
