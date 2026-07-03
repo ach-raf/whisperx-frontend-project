@@ -1,0 +1,10 @@
+# Streamlit app config. Picked up automatically when `streamlit run` is
+# launched from the project root.
+#
+# maxUploadSize overrides Streamlit's 200MB default for file_uploader.
+# WhisperX has no inherent file-size limit (ffmpeg decodes audio and the
+# model processes it in 30s chunks), so the real ceiling is system RAM
+# (~230MB per hour of 16kHz mono audio), not the uploader. 10GB covers
+# effectively any media file; raise it if you need more.
+[server]
+maxUploadSize = 10240

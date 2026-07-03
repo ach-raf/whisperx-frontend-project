@@ -4,7 +4,13 @@ from __future__ import annotations
 import warnings
 from pathlib import Path
 
-import whisperx
+# torchcodec has no Windows build, so importing whisperx triggers pyannote's
+# "torchcodec is not installed correctly" UserWarning. whisperx/torch reset
+# warning filters on import, so config-level filters get wiped — suppress inside
+# a catch_warnings scoped to the import itself.
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    import whisperx
 
 from . import config, models, outputs
 
@@ -44,12 +50,14 @@ class TranscriptionEngine:
                 "pass hf_token=..., or construct with diarize=False."
             )
 
-        self._asr = whisperx.load_model(
-            self.model_key,
-            self.device,
-            compute_type=self.compute_type,
-            download_root=str(config.MODELS_ASR),
-        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            self._asr = whisperx.load_model(
+                self.model_key,
+                self.device,
+                compute_type=self.compute_type,
+                download_root=str(config.MODELS_ASR),
+            )
         self._align_model = None
         self._align_meta = None
 
@@ -59,34 +67,47 @@ class TranscriptionEngine:
         *,
         min_speakers: int | None = None,
         max_speakers: int | None = None,
+        on_stage=None,
     ) -> dict:
-        audio = whisperx.load_audio(str(audio_path))
-        result = self._asr.transcribe(
-            audio, batch_size=self.batch_size, language=self.language
-        )
-        language = result.get("language", self.language or "unknown")
+        def _emit(stage: str) -> None:
+            if on_stage is not None:
+                try:
+                    on_stage(stage)
+                except Exception:
+                    pass  # progress reporting must never break transcription
 
-        if self.align:
-            self._maybe_load_align(language)
-            if self._align_model is not None:
-                result = whisperx.align(
-                    result["segments"],
-                    self._align_model,
-                    self._align_meta,
-                    audio,
-                    self.device,
-                    return_char_alignments=False,
-                )
-                result["language"] = language
-
-        if self.diarize:
-            from whisperx.diarize import DiarizationPipeline
-
-            diarize_pipeline = DiarizationPipeline(token=self.hf_token, device=self.device)
-            diar_segments = diarize_pipeline(
-                audio, min_speakers=min_speakers, max_speakers=max_speakers
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            audio = whisperx.load_audio(str(audio_path))
+            _emit("transcribing")
+            result = self._asr.transcribe(
+                audio, batch_size=self.batch_size, language=self.language
             )
-            result = whisperx.assign_word_speakers(diar_segments, result)
+            language = result.get("language", self.language or "unknown")
+
+            if self.align:
+                _emit("aligning")
+                self._maybe_load_align(language)
+                if self._align_model is not None:
+                    result = whisperx.align(
+                        result["segments"],
+                        self._align_model,
+                        self._align_meta,
+                        audio,
+                        self.device,
+                        return_char_alignments=False,
+                    )
+                    result["language"] = language
+
+            if self.diarize:
+                _emit("diarizing")
+                from whisperx.diarize import DiarizationPipeline
+
+                diarize_pipeline = DiarizationPipeline(token=self.hf_token, device=self.device)
+                diar_segments = diarize_pipeline(
+                    audio, min_speakers=min_speakers, max_speakers=max_speakers
+                )
+                result = whisperx.assign_word_speakers(diar_segments, result)
 
         segments = self._normalize(result.get("segments", []))
         duration = max((s.get("end") or 0.0 for s in segments), default=0.0)

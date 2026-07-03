@@ -329,6 +329,52 @@ def to_json(result: dict) -> str:
     return json.dumps(result, indent=2, ensure_ascii=False)
 
 
+def to_vtt(
+    result: dict,
+    *,
+    resegment: bool = True,
+    max_chars_per_line: int = 42,
+    max_lines: int = 2,
+    max_duration: float = 7.0,
+    min_duration: float = 1.0,
+    gap_threshold: float = 0.75,
+) -> str:
+    """Render ``result`` as a WebVTT string (``HH:MM:SS.mmm`` timestamps, ``\\n\\n`` cues)."""
+    if resegment:
+        cues = _resegment(
+            result,
+            max_chars_per_line=max_chars_per_line,
+            max_lines=max_lines,
+            max_duration=max_duration,
+            min_duration=min_duration,
+            gap_threshold=gap_threshold,
+        )
+    else:
+        cues = _raw_cues(result)
+
+    def _vtt_ts(seconds: float | None) -> str:
+        if seconds is None or seconds < 0:
+            seconds = 0.0
+        millis = int(round(seconds * 1000))
+        hours, millis = divmod(millis, 3_600_000)
+        minutes, millis = divmod(millis, 60_000)
+        secs, millis = divmod(millis, 1000)
+        return f"{hours:02d}:{minutes:02d}:{secs:02d}.{millis:03d}"
+
+    blocks = ["WEBVTT"]
+    for cue in cues:
+        body = "\n".join(cue["lines"])
+        blocks.append(f"{_vtt_ts(cue['start'])} --> {_vtt_ts(cue['end'])}\n{body}")
+    return "\n\n".join(blocks) + "\n"
+
+
+def to_txt(result: dict, *, joiner: str = "\n") -> str:
+    """Plain-text transcript: one stripped line per WhisperX segment."""
+    return joiner.join(
+        ((seg.get("text") or "").strip()) for seg in result.get("segments", [])
+    ).strip() + ("\n" if result.get("segments") else "")
+
+
 def write_outputs(
     result: dict,
     base_path: str | Path,

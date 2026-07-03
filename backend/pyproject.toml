@@ -12,6 +12,7 @@ dependencies = [
 
 [project.optional-dependencies]
 ui = ["streamlit"]
+api = ["fastapi", "uvicorn[standard]", "python-multipart", "sse-starlette"]
 dev = ["pytest"]
 
 [project.scripts]

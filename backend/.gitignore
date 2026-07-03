@@ -8,6 +8,9 @@
 models/
 transcripts/
 
+# Uploaded job workspace (user media, large, regenerable)
+jobs/
+
 # Python
 __pycache__/
 *.py[cod]

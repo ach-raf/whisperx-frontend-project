@@ -1,10 +1,26 @@
 """Paths, HF-token loading, and device/compute defaults."""
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
 from dotenv import load_dotenv
+
+# triton has no Windows build, so torch's flop-counter emits a WARNING log
+# ("triton not found; flop counting will not work"). It's routed through
+# libtorch's C++ glog sink, so silence it two ways:
+#   - TORCH_CPP_LOG_LEVEL=ERROR must be set before torch loads (C++ init reads it)
+#   - a root-logger filter catches it if it surfaces via Python logging
+os.environ.setdefault("TORCH_CPP_LOG_LEVEL", "ERROR")
+
+# torch.utils.flop_counter logs "triton not found; flop counting will not work"
+# at WARNING when the module imports (triton is Linux-only, so it always fires
+# on Windows). getLogger returns the same object flop_counter.py uses, so setting
+# its level to ERROR here — before `import torch` (which runs when engine imports
+# whisperx) — drops the record at the source.
+logging.getLogger("torch.utils.flop_counter").setLevel(logging.ERROR)
+logging.getLogger("torch").setLevel(logging.ERROR)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MODELS_DIR = PROJECT_ROOT / "models"
