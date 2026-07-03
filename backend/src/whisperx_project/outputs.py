@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import json
+import warnings
 from pathlib import Path
 
-from .romaji import SPACELESS_LANGUAGES
+from .romaji import ROMAJI_LANGUAGES, RomajiUnavailable, romanize_result, SPACELESS_LANGUAGES
 
 
 def format_ts(seconds: float | None) -> str:
@@ -35,6 +36,14 @@ def _resolve_resegment(resegment: bool | None, result: dict) -> bool:
         lang = (result.get("language") or "").lower()
         return lang not in SPACELESS_LANGUAGES
     return bool(resegment)
+
+
+def _resolve_romaji(romaji: bool | None, result: dict) -> bool:
+    """None = auto (on when result language is romanizable, i.e. ja); else bool."""
+    if romaji is None:
+        lang = (result.get("language") or "").lower()
+        return lang in ROMAJI_LANGUAGES
+    return bool(romaji)
 
 
 # --- subtitle line wrapping ---
@@ -395,31 +404,45 @@ def write_outputs(
     result: dict,
     base_path: str | Path,
     *,
-    resegment: bool = True,
+    romaji: bool | None = None,
+    resegment: bool | None = None,
     max_chars_per_line: int = 42,
     max_lines: int = 2,
     max_duration: float = 7.0,
     min_duration: float = 1.0,
     gap_threshold: float = 0.75,
 ) -> tuple[Path, Path]:
-    """Write <base>.srt and <base>.json. Returns (srt_path, json_path).
+    """Write <base>.srt and <base>.json, plus <base>.romaji.srt when romaji applies.
 
-    SRT formatting kwargs are forwarded to :func:`to_srt`.
+    ``romaji=None`` = auto (on for Japanese). ``resegment=None`` = auto (off for
+    spaceless scripts). Romaji is always re-segmented (it is Latin text).
+    Returns ``(srt_path, json_path)`` — the romaji file is a side-effect write.
     """
     base = Path(base_path)
     srt_path = base.with_suffix(".srt")
     json_path = base.with_suffix(".json")
-    srt_path.write_text(
-        to_srt(
-            result,
-            resegment=resegment,
-            max_chars_per_line=max_chars_per_line,
-            max_lines=max_lines,
-            max_duration=max_duration,
-            min_duration=min_duration,
-            gap_threshold=gap_threshold,
-        ),
-        encoding="utf-8",
+    limits = dict(
+        max_chars_per_line=max_chars_per_line,
+        max_lines=max_lines,
+        max_duration=max_duration,
+        min_duration=min_duration,
+        gap_threshold=gap_threshold,
     )
+    srt_path.write_text(to_srt(result, resegment=resegment, **limits), encoding="utf-8")
     json_path.write_text(to_json(result), encoding="utf-8")
+
+    if _resolve_romaji(romaji, result):
+        try:
+            rresult = romanize_result(result)
+        except RomajiUnavailable:
+            warnings.warn(
+                "Romaji output requested but cutlet is not installed; "
+                "skipping .romaji.srt. Install with: pip install cutlet fugashi unidic "
+                "&& python -m unidic download"
+            )
+        else:
+            romaji_path = srt_path.with_suffix(".romaji.srt")  # clip.srt -> clip.romaji.srt
+            romaji_path.write_text(
+                to_srt(rresult, resegment=True, **limits), encoding="utf-8"
+            )
     return srt_path, json_path

@@ -186,3 +186,48 @@ def test_to_srt_explicit_true_overrides_ja_auto():
     raw = outputs.to_srt(result, resegment=False)
     assert outputs.to_srt(result, resegment=None) == raw   # auto -> raw for ja
     assert forced != raw                                   # --resegment overrides auto
+
+
+def _ja_result_with_chars():
+    return {
+        "language": "ja",
+        "segments": [{
+            "start": 0.0, "end": 1.0, "text": "こんにちは", "speaker": None,
+            "words": [{"word": c, "start": i * 0.2, "end": i * 0.2 + 0.2}
+                      for i, c in enumerate("こんにちは")],
+        }],
+    }
+
+
+def test_write_outputs_romaji_for_ja(tmp_path):
+    pytest.importorskip("cutlet")
+    base = tmp_path / "clip"
+    srt_path, json_path = outputs.write_outputs(_ja_result_with_chars(), base, romaji=True)
+    romaji_path = base.with_suffix(".romaji.srt")  # base "clip" -> "clip.romaji.srt"
+    assert srt_path.exists() and json_path.exists()
+    assert romaji_path.exists()
+    txt = romaji_path.read_text(encoding="utf-8")
+    assert "00:00:00,000" in txt  # has SRT timing
+    # no Japanese script remains in the romaji file
+    import re
+    assert re.search(r"[぀-ヿ㐀-鿿]", txt) is None
+
+
+def test_write_outputs_no_romaji_for_en(tmp_path, sample_result):
+    base = tmp_path / "clip"
+    outputs.write_outputs(sample_result, base)  # romaji=None, language en -> auto off
+    assert not (base.with_suffix(".romaji.srt")).exists()
+
+
+def test_write_outputs_romaji_off_suppresses(tmp_path):
+    pytest.importorskip("cutlet")
+    base = tmp_path / "clip"
+    outputs.write_outputs(_ja_result_with_chars(), base, romaji=False)
+    assert not (base.with_suffix(".romaji.srt")).exists()
+
+
+def test_write_outputs_auto_romaji_for_ja(tmp_path):
+    pytest.importorskip("cutlet")
+    base = tmp_path / "clip"
+    outputs.write_outputs(_ja_result_with_chars(), base)  # romaji=None, ja -> auto on
+    assert (base.with_suffix(".romaji.srt")).exists()
