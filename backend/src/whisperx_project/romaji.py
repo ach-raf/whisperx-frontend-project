@@ -103,6 +103,33 @@ def _map_by_chars(words: list[dict], text: str, katsu) -> list[dict] | None:
     return out
 
 
+def _proportional(text: str, start, end, katsu, speaker) -> list[dict]:
+    """Romanize whole text; spread [start, end] across romaji words by char weight."""
+    try:
+        roma = katsu.romaji(text).strip()
+    except Exception:
+        return []
+    parts = [p for p in roma.split() if p]
+    if not parts:
+        return []
+    s = start if start is not None else 0.0
+    e = end if end is not None else s
+    span = max(0.0, float(e) - float(s))
+    total = sum(len(p) for p in parts) or 1
+    out: list[dict] = []
+    cur = float(s)
+    for p in parts:
+        nxt = cur + span * (len(p) / total)
+        word = {"word": p, "start": round(cur, 3), "end": round(nxt, 3)}
+        if speaker:
+            word["speaker"] = speaker
+        out.append(word)
+        cur = nxt
+    if out:
+        out[-1]["end"] = float(e)  # clamp last word to the segment end
+    return out
+
+
 def _romanize_segment(seg: dict, katsu) -> dict:
     """Return a copy of seg with Japanese text/words replaced by timed romaji."""
     text = (seg.get("text") or "").strip()
@@ -114,8 +141,7 @@ def _romanize_segment(seg: dict, katsu) -> dict:
     words = [w for w in (seg.get("words") or []) if w.get("word")]
     mapped = _map_by_chars(words, text, katsu) if words else None
     if mapped is None:
-        # Fallback added in Task 3; for now, no words mapping -> empty (Task 3 fills it).
-        rseg["words"] = []
+        rseg["words"] = _proportional(text, seg.get("start"), seg.get("end"), katsu, seg.get("speaker"))
     else:
         rseg["words"] = mapped
     rseg["text"] = " ".join(w["word"] for w in rseg["words"] if w.get("word"))
