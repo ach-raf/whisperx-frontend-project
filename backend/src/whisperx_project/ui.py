@@ -61,7 +61,18 @@ def main():
         compute_type = st.selectbox("Compute type", ["float16", "int8", "float32"], index=0)
         diarize = st.checkbox("Speaker diarization", value=True)
         align = st.checkbox("Word alignment", value=True)
-        resegment = st.checkbox("Re-segment subtitles (recommended)", value=True)
+        resegment_mode = st.selectbox(
+            "Re-segment subtitles", ["Auto", "On", "Off"], index=0,
+            help="Auto = off for Japanese/Chinese (Latin logic does not apply).",
+        )
+        _resegment_map = {"Auto": None, "On": True, "Off": False}
+        resegment = _resegment_map[resegment_mode]
+        col_c, col_l = st.columns(2)
+        with col_c:
+            max_chars = st.number_input("Max chars/line", min_value=10, max_value=120, value=42)
+        with col_l:
+            max_lines = st.number_input("Max lines/cue", min_value=1, max_value=4, value=2)
+        romaji = st.checkbox("Romaji subtitles (Japanese)", value=True)
         min_speakers = max_speakers = None
         if diarize:
             col1, col2 = st.columns(2)
@@ -105,9 +116,25 @@ def main():
             f"{len(result['segments'])} segments"
         )
 
-        tab_srt, tab_json = st.tabs(["SRT", "JSON"])
-        srt_text = outputs.to_srt(result, resegment=resegment)
+        srt_text = outputs.to_srt(
+            result, resegment=resegment,
+            max_chars_per_line=max_chars, max_lines=max_lines,
+        )
         json_text = outputs.to_json(result)
+
+        tabs = ["SRT", "JSON"]
+        romaji_text = None
+        if romaji and result.get("language") == "ja":
+            from whisperx_project.romaji import is_cutlet_available, romanize_result
+            if is_cutlet_available():
+                romaji_text = outputs.to_srt(
+                    romanize_result(result), resegment=True,
+                    max_chars_per_line=max_chars, max_lines=max_lines,
+                )
+                tabs.append("Romaji")
+        tab_srt, tab_json, *rest = st.tabs(tabs)
+        tab_romaji = rest[0] if rest else None
+
         with tab_srt:
             st.code(srt_text, language="text")
             st.download_button("Download SRT", srt_text, file_name="transcript.srt", mime="text/plain")
@@ -116,6 +143,13 @@ def main():
             st.download_button(
                 "Download JSON", json_text, file_name="transcript.json", mime="application/json"
             )
+        if tab_romaji is not None and romaji_text is not None:
+            with tab_romaji:
+                st.code(romaji_text, language="text")
+                st.download_button(
+                    "Download Romaji SRT", romaji_text,
+                    file_name="transcript.romaji.srt", mime="text/plain",
+                )
 
 
 if __name__ == "__main__":
