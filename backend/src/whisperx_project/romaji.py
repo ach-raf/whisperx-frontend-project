@@ -100,6 +100,8 @@ def _map_by_chars(words: list[dict], text: str, katsu) -> list[dict] | None:
         if speakers:
             word["speaker"] = speakers[0]
         out.append(word)
+    if i != n:
+        return None  # morpheme surfaces under-covered the text -> fall back to proportional
     return out
 
 

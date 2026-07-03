@@ -132,6 +132,11 @@ def main():
                     max_chars_per_line=max_chars, max_lines=max_lines,
                 )
                 tabs.append("Romaji")
+            else:
+                st.warning(
+                    "Romaji requested but cutlet is not installed. "
+                    "Run: pip install cutlet fugashi unidic && python -m unidic download"
+                )
         tab_srt, tab_json, *rest = st.tabs(tabs)
         tab_romaji = rest[0] if rest else None
 

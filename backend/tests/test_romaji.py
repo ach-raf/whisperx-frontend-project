@@ -16,7 +16,8 @@ def test_romaji_unavailable_is_runtime_error():
     assert issubclass(romaji.RomajiUnavailable, RuntimeError)
 
 
-def test_is_cutlet_available_returns_bool():
+def test_is_cutlet_available_true_when_installed():
+    pytest.importorskip("cutlet")
     # cutlet is installed in this venv (Task 1 installed it).
     assert romaji.is_cutlet_available() is True
 

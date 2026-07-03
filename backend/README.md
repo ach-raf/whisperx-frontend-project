@@ -36,6 +36,23 @@ hf_token_read_only=hf_xxxxxxxxxxxxxxxxxxxx
 
 For **speaker diarization**, also accept the license for `pyannote/speaker-diarization-community-1` on <https://huggingface.co> (the token alone is not enough).
 
+## Romaji subtitles (Japanese)
+
+For Japanese audio, the CLI/UI emits an extra `<base>.romaji.srt` (Latin alphabet)
+alongside the Japanese `<base>.srt`, so non-Japanese readers can follow along. It is
+auto-generated when the detected language is `ja`; pass `--no-romaji` to skip it, or
+`--romaji` to force it on for other languages.
+
+Romaji requires the optional `romaji` extra (cutlet + MeCab/fugashi):
+
+```bash
+pip install -e ".[romaji]"
+python -m unidic download   # one-time ~500 MB dictionary download
+```
+
+If the extra is not installed, romaji is silently skipped (the main SRT/JSON are
+unaffected).
+
 ## CLI
 
 ```bash
