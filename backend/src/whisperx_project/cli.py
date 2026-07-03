@@ -9,6 +9,30 @@ from . import config, models, outputs
 from .engine import TranscriptionEngine
 
 
+def resolve_resegment(raw_segments: bool, resegment: bool) -> bool | None:
+    """Map the two wrap flags to a single value for write_outputs.
+
+    Precedence: --raw-segments (force off) > --resegment (force on) > auto (None).
+    """
+    if raw_segments:
+        return False
+    if resegment:
+        return True
+    return None
+
+
+def resolve_romaji(no_romaji: bool, romaji: bool) -> bool | None:
+    """Map the two romaji flags to a single value for write_outputs.
+
+    Precedence: --no-romaji (force off) > --romaji (force on) > auto (None).
+    """
+    if no_romaji:
+        return False
+    if romaji:
+        return True
+    return None
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="whisperx-transcribe",
@@ -28,6 +52,22 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-chars", type=int, default=42, help="Max characters per subtitle line (default 42).")
     parser.add_argument("--max-lines", type=int, default=2, help="Max lines per subtitle cue (default 2).")
     parser.add_argument("--max-duration", type=float, default=7.0, help="Max cue duration in seconds (default 7.0).")
+    parser.add_argument(
+        "--resegment",
+        action="store_true",
+        help="Force subtitle re-segmentation on (overrides the ja/zh auto-skip).",
+    )
+    romaji_group = parser.add_mutually_exclusive_group()
+    romaji_group.add_argument(
+        "--romaji",
+        action="store_true",
+        help="Write an extra <base>.romaji.srt (default: auto, on for Japanese).",
+    )
+    romaji_group.add_argument(
+        "--no-romaji",
+        action="store_true",
+        help="Do not write the romaji subtitle (overrides the Japanese auto-on default).",
+    )
     parser.add_argument("--output-dir", default=str(config.TRANSCRIPTS_DIR))
     return parser
 
@@ -90,10 +130,13 @@ def main(argv=None) -> int:
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     base = out_dir / Path(args.audio).stem
+    resegment = resolve_resegment(args.raw_segments, args.resegment)
+    romaji = resolve_romaji(args.no_romaji, args.romaji)
     srt_path, json_path = outputs.write_outputs(
         result,
         base,
-        resegment=not args.raw_segments,
+        resegment=resegment,
+        romaji=romaji,
         max_chars_per_line=args.max_chars,
         max_lines=args.max_lines,
         max_duration=args.max_duration,
@@ -102,4 +145,7 @@ def main(argv=None) -> int:
     print(f"Done. language={result['language']}  duration={result['duration']}s")
     print(f"  SRT:  {srt_path}")
     print(f"  JSON: {json_path}")
+    romaji_path = srt_path.with_suffix(".romaji.srt")
+    if romaji_path.exists():
+        print(f"  ROMAJI: {romaji_path}")
     return 0
