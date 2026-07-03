@@ -51,3 +51,83 @@ def _cutlet():
         katsu.use_foreign_spelling = True  # render recognized English loanwords in English
         _CUTLET = katsu
     return _CUTLET
+
+
+def _map_by_chars(words: list[dict], text: str, katsu) -> list[dict] | None:
+    """Map cutlet morphemes onto per-character word timestamps.
+
+    Returns None when the morpheme stream and the word-character stream do not
+    line up (caller falls back to proportional timing).
+
+    `words` for Japanese are single-character dicts with start/end (WhisperX
+    emits one word per character for LANGUAGES_WITHOUT_SPACES).
+    """
+    word_chars = "".join(w["word"] for w in words)
+    text_nonspace = "".join(c for c in text if not c.isspace())
+    if word_chars != text_nonspace:
+        return None  # streams disagree -> caller falls back
+
+    timed = [(w["word"], w.get("start"), w.get("end"), w.get("speaker")) for w in words]
+    try:
+        jtokens = katsu.tagger(text)          # Japanese morphemes (tag the RAW text
+                                              # so surfaces align to the char stream)
+        rtokens = katsu.romaji_tokens(jtokens)  # romaji, same order/length
+    except Exception:
+        return None
+
+    out: list[dict] = []
+    i = 0
+    n = len(timed)
+    for jt, rt in zip(jtokens, rtokens):
+        k = sum(1 for c in jt.surface if not c.isspace())
+        if k == 0:
+            continue
+        if i + k > n:
+            return None  # desync -> caller falls back
+        chunk = timed[i:i + k]
+        i += k
+        roma = (rt.surface or "").strip()
+        if not roma:
+            continue  # punctuation/whitespace-only morpheme; chars still consumed
+        starts = [c[1] for c in chunk if c[1] is not None]
+        ends = [c[2] for c in chunk if c[2] is not None]
+        speakers = [c[3] for c in chunk if c[3]]
+        word = {"word": roma}
+        if starts:
+            word["start"] = min(starts)
+        if ends:
+            word["end"] = max(ends)
+        if speakers:
+            word["speaker"] = speakers[0]
+        out.append(word)
+    return out
+
+
+def _romanize_segment(seg: dict, katsu) -> dict:
+    """Return a copy of seg with Japanese text/words replaced by timed romaji."""
+    text = (seg.get("text") or "").strip()
+    rseg = {**seg}
+    if not text:
+        rseg["words"] = []
+        return rseg
+
+    words = [w for w in (seg.get("words") or []) if w.get("word")]
+    mapped = _map_by_chars(words, text, katsu) if words else None
+    if mapped is None:
+        # Fallback added in Task 3; for now, no words mapping -> empty (Task 3 fills it).
+        rseg["words"] = []
+    else:
+        rseg["words"] = mapped
+    rseg["text"] = " ".join(w["word"] for w in rseg["words"] if w.get("word"))
+    return rseg
+
+
+def romanize_result(result: dict) -> dict:
+    """Return a parallel result with Japanese replaced by romaji.
+
+    Raises RomajiUnavailable if cutlet is not installed.
+    """
+    katsu = _cutlet()
+    out = {**result, "language": "romaji"}
+    out["segments"] = [_romanize_segment(seg, katsu) for seg in result.get("segments", [])]
+    return out

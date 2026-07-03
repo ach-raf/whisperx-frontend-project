@@ -42,3 +42,59 @@ def test_cutlet_raises_when_unavailable(monkeypatch):
     monkeypatch.setattr(R, "_CUTLET", None)  # reset the lazy singleton
     with pytest.raises(R.RomajiUnavailable):
         R._cutlet()  # now exercises the real `except ... raise ... from exc` branch
+
+
+def _ja_segment(text, chars):
+    """Build a ja segment whose words are single timed characters of `text`.
+
+    chars: list of (char, start, end).
+    """
+    return {
+        "start": chars[0][1],
+        "end": chars[-1][2],
+        "text": text,
+        "speaker": None,
+        "words": [{"word": c, "start": s, "end": e} for c, s, e in chars],
+    }
+
+
+def test_romanize_sets_language_and_keeps_segment_count():
+    pytest.importorskip("cutlet")
+    seg = _ja_segment("日本", [("日", 0.0, 1.0), ("本", 1.0, 2.0)])
+    r = romaji.romanize_result({"language": "ja", "segments": [seg]})
+    assert r["language"] == "romaji"
+    assert len(r["segments"]) == 1
+
+
+def test_romanize_timing_inherits_char_span():
+    pytest.importorskip("cutlet")
+    seg = _ja_segment("日本", [("日", 0.0, 1.0), ("本", 1.0, 2.0)])
+    r = romaji.romanize_result({"language": "ja", "segments": [seg]})
+    words = r["segments"][0]["words"]
+    assert words, "expected at least one romaji word"
+    # first romaji word starts at the first character; last ends at the last
+    assert words[0]["start"] == 0.0
+    assert words[-1]["end"] == 2.0
+
+
+def test_romanize_removes_japanese_script():
+    pytest.importorskip("cutlet")
+    import re
+
+    seg = _ja_segment("こんにちは", [(c, i, i + 1) for i, c in enumerate("こんにちは")])
+    r = romaji.romanize_result({"language": "ja", "segments": [seg]})
+    txt = r["segments"][0]["text"]
+    assert txt.strip()
+    # no hiragana/katakana/kanji remain (macrons like ō are fine)
+    assert re.search(r"[぀-ヿ㐀-鿿]", txt) is None
+
+
+def test_romanize_segment_with_two_morphemes_keeps_order():
+    pytest.importorskip("cutlet")
+    # 今日は -> "kyou wa" / "kyō wa" (two morphemes); both inherit char timing.
+    chars = [(c, i, i + 1) for i, c in enumerate("今日は")]
+    seg = _ja_segment("今日は", chars)
+    r = romaji.romanize_result({"language": "ja", "segments": [seg]})
+    words = r["segments"][0]["words"]
+    assert words[0]["start"] == 0.0
+    assert words[-1]["end"] == 3.0
