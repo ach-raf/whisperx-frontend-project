@@ -149,3 +149,40 @@ def test_write_outputs(tmp_path, sample_result):
     assert srt_path.exists() and json_path.exists()
     assert "00:00:00,000" in srt_path.read_text(encoding="utf-8")
     assert json.loads(json_path.read_text(encoding="utf-8"))["language"] == "en"
+
+
+def test_resolve_resegment_auto_logic():
+    # direct test of the resolution rule (robust; independent of cue rendering)
+    ja = {"language": "ja"}
+    assert outputs._resolve_resegment(None, ja) is False            # ja -> raw
+    assert outputs._resolve_resegment(None, {"language": "zh"}) is False  # zh -> raw
+    assert outputs._resolve_resegment(None, {"language": "en"}) is True   # en -> re-segment
+    assert outputs._resolve_resegment(None, {}) is True             # unknown lang -> re-segment
+    assert outputs._resolve_resegment(True, ja) is True             # explicit overrides
+    assert outputs._resolve_resegment(False, {"language": "en"}) is False
+
+
+def _ja_chars_result():
+    # ja with per-char words: re-segmented (space-joined chars) genuinely differs
+    # from raw (segment text verbatim), so None-vs-False / True-vs-False is observable.
+    return {
+        "language": "ja",
+        "segments": [{
+            "start": 0.0, "end": 1.0, "text": "こんにちは", "speaker": None,
+            "words": [{"word": c, "start": i * 0.1, "end": i * 0.1 + 0.1}
+                      for i, c in enumerate("こんにちは")],
+        }],
+    }
+
+
+def test_to_srt_auto_equals_raw_for_ja():
+    result = _ja_chars_result()
+    assert outputs.to_srt(result, resegment=None) == outputs.to_srt(result, resegment=False)
+
+
+def test_to_srt_explicit_true_overrides_ja_auto():
+    result = _ja_chars_result()
+    forced = outputs.to_srt(result, resegment=True)
+    raw = outputs.to_srt(result, resegment=False)
+    assert outputs.to_srt(result, resegment=None) == raw   # auto -> raw for ja
+    assert forced != raw                                   # --resegment overrides auto

@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .romaji import SPACELESS_LANGUAGES
+
 
 def format_ts(seconds: float | None) -> str:
     """Seconds -> SRT timestamp 'HH:MM:SS,mmm'. Negative/None clamped to zero."""
@@ -22,6 +24,17 @@ def segment_confidence(words: list[dict]) -> float | None:
     if not scores:
         return None
     return sum(scores) / len(scores)
+
+
+def _resolve_resegment(resegment: bool | None, result: dict) -> bool:
+    """True = re-segment; False = raw one-cue-per-segment; None = auto.
+
+    Auto = language is NOT a spaceless script (ja/zh get raw by default).
+    """
+    if resegment is None:
+        lang = (result.get("language") or "").lower()
+        return lang not in SPACELESS_LANGUAGES
+    return bool(resegment)
 
 
 # --- subtitle line wrapping ---
@@ -294,7 +307,7 @@ def _raw_cues(result: dict) -> list[dict]:
 def to_srt(
     result: dict,
     *,
-    resegment: bool = True,
+    resegment: bool | None = None,
     max_chars_per_line: int = 42,
     max_lines: int = 2,
     max_duration: float = 7.0,
@@ -303,9 +316,11 @@ def to_srt(
 ) -> str:
     """Render ``result`` as an SRT string.
 
-    By default, segments are re-cut into well-formed cues (see :func:`resegment`).
-    Pass ``resegment=False`` for the legacy one-cue-per-segment output.
+    ``resegment=None`` (default) = auto: re-cut cues unless the language is
+    spaceless (ja/zh). ``True``/``False`` force the behavior; ``False`` is the
+    legacy one-cue-per-segment output.
     """
+    resegment = _resolve_resegment(resegment, result)
     if resegment:
         cues = _resegment(
             result,
@@ -332,7 +347,7 @@ def to_json(result: dict) -> str:
 def to_vtt(
     result: dict,
     *,
-    resegment: bool = True,
+    resegment: bool | None = None,
     max_chars_per_line: int = 42,
     max_lines: int = 2,
     max_duration: float = 7.0,
@@ -340,6 +355,7 @@ def to_vtt(
     gap_threshold: float = 0.75,
 ) -> str:
     """Render ``result`` as a WebVTT string (``HH:MM:SS.mmm`` timestamps, ``\\n\\n`` cues)."""
+    resegment = _resolve_resegment(resegment, result)
     if resegment:
         cues = _resegment(
             result,
