@@ -42,7 +42,7 @@ def _cutlet():
     if _CUTLET is None:
         try:
             import cutlet
-        except Exception as exc:  # pragma: no cover - exercised via monkeypatch
+        except Exception as exc:
             raise RomajiUnavailable(
                 "cutlet is not installed. Install the 'romaji' extra: "
                 "pip install cutlet fugashi unidic && python -m unidic download"

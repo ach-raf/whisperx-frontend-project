@@ -17,7 +17,8 @@ def test_romaji_unavailable_is_runtime_error():
 
 
 def test_is_cutlet_available_returns_bool():
-    assert isinstance(romaji.is_cutlet_available(), bool)
+    # cutlet is installed in this venv (Task 1 installed it).
+    assert romaji.is_cutlet_available() is True
 
 
 def test_cutlet_foreign_spelling_enabled():
@@ -26,12 +27,18 @@ def test_cutlet_foreign_spelling_enabled():
 
 
 def test_cutlet_raises_when_unavailable(monkeypatch):
+    import builtins
+
     import whisperx_project.romaji as R
 
-    def _boom():
-        raise R.RomajiUnavailable("missing")
+    real_import = builtins.__import__
 
-    monkeypatch.setattr(R, "_CUTLET", object())  # force the singleton to be something wrong
-    monkeypatch.setattr(R, "_cutlet", _boom)
+    def _fake_import(name, *args, **kwargs):
+        if name == "cutlet":
+            raise ImportError("simulated: cutlet not installed")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _fake_import)
+    monkeypatch.setattr(R, "_CUTLET", None)  # reset the lazy singleton
     with pytest.raises(R.RomajiUnavailable):
-        R._cutlet()
+        R._cutlet()  # now exercises the real `except ... raise ... from exc` branch
