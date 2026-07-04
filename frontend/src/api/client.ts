@@ -19,8 +19,8 @@ export const api = {
   jobStatus: (id: string) => req<JobSnapshot>(`/jobs/${id}`),
   transcript: (id: string) => req<Transcript>(`/jobs/${id}/transcript`),
   audioUrl: (id: string) => `${BASE}/jobs/${id}/audio`,
-  downloadUrl: (id: string, fmt: "srt" | "vtt" | "txt" | "json") =>
-    `${BASE}/jobs/${id}/download?fmt=${fmt}`,
+  downloadUrl: (id: string, fmt: "srt" | "vtt" | "txt" | "json", romaji = false) =>
+    `${BASE}/jobs/${id}/download?fmt=${fmt}${romaji ? "&romaji=true" : ""}`,
 
   createJob: async (file: File, s: JobSettings) => {
     const fd = new FormData();
@@ -32,6 +32,7 @@ export const api = {
     if (s.compute_type) add("compute_type", s.compute_type);
     add("diarize", s.diarize);
     add("align", s.align);
+    add("romaji", s.romaji ? "auto" : "false");
     if (s.min_speakers) add("min_speakers", s.min_speakers);
     if (s.max_speakers) add("max_speakers", s.max_speakers);
     add("max_chars_per_line", s.max_chars_per_line);

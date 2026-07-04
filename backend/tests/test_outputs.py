@@ -231,3 +231,47 @@ def test_write_outputs_auto_romaji_for_ja(tmp_path):
     base = tmp_path / "clip"
     outputs.write_outputs(_ja_result_with_chars(), base)  # romaji=None, ja -> auto on
     assert (base.with_suffix(".romaji.srt")).exists()
+
+
+# --- build_cues / romaji_cues (API + jobs cue source) ---
+
+
+def test_build_cues_auto_raw_for_ja():
+    r = _ja_chars_result()
+    # auto (None) for ja == raw (False)
+    assert outputs.build_cues(r, resegment=None) == outputs.build_cues(r, resegment=False)
+
+
+def test_build_cues_auto_resegment_for_en(sample_result):
+    # auto (None) for en == resegment (True)
+    assert outputs.build_cues(sample_result, resegment=None) == outputs.build_cues(sample_result, resegment=True)
+
+
+def test_build_cues_explicit_true_overrides_ja_auto():
+    r = _ja_chars_result()
+    forced = outputs.build_cues(r, resegment=True)
+    auto = outputs.build_cues(r, resegment=None)
+    assert auto == outputs.build_cues(r, resegment=False)  # ja auto -> raw
+    assert forced != auto                                  # forcing on overrides
+
+
+def test_romaji_cues_for_ja_strips_japanese_script():
+    pytest.importorskip("cutlet")
+    import re
+
+    cues = outputs.romaji_cues(_ja_result_with_chars())
+    assert cues, "expected romaji cues for ja"
+    txt = " ".join(ln for c in cues for ln in c["lines"])
+    assert txt.strip()
+    assert re.search(r"[぀-ヿ㐀-鿿]", txt) is None  # no hiragana/katakana/kanji
+
+
+def test_romaji_cues_empty_for_non_ja(sample_result):
+    # en is not romanizable -> [] regardless of cutlet
+    assert outputs.romaji_cues(sample_result) == []
+
+
+def test_romaji_cues_empty_for_no_segments():
+    pytest.importorskip("cutlet")
+    assert outputs.romaji_cues({"language": "ja", "segments": []}) == []
+

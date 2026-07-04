@@ -8,6 +8,7 @@ const defaultSettings: JobSettings = {
   language: "auto",
   diarize: true,
   align: true,
+  romaji: true,
   min_speakers: null,
   max_speakers: null,
   max_chars_per_line: 42,

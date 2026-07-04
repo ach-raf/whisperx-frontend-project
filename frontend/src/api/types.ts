@@ -49,6 +49,7 @@ export interface Transcript {
   avg_confidence: number | null;
   segments: Segment[];
   cues: Cue[];
+  romaji_cues: Cue[];      // [] when not Japanese / cutlet absent / disabled
 }
 
 export interface JobSettings {
@@ -58,6 +59,7 @@ export interface JobSettings {
   compute_type?: string | null;
   diarize: boolean;
   align: boolean;
+  romaji: boolean;        // on (auto for Japanese) / off
   min_speakers?: number | null;
   max_speakers?: number | null;
   max_chars_per_line: number;

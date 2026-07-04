@@ -5,7 +5,13 @@ import json
 import warnings
 from pathlib import Path
 
-from .romaji import ROMAJI_LANGUAGES, RomajiUnavailable, romanize_result, SPACELESS_LANGUAGES
+from .romaji import (
+    ROMAJI_LANGUAGES,
+    RomajiUnavailable,
+    is_cutlet_available,
+    romanize_result,
+    SPACELESS_LANGUAGES,
+)
 
 
 def format_ts(seconds: float | None) -> str:
@@ -313,6 +319,34 @@ def _raw_cues(result: dict) -> list[dict]:
     return [_passthrough_cue(seg) for seg in result.get("segments", [])]
 
 
+def build_cues(
+    result: dict,
+    *,
+    resegment: bool | None = None,
+    max_chars_per_line: int = 42,
+    max_lines: int = 2,
+    max_duration: float = 7.0,
+    min_duration: float = 1.0,
+    gap_threshold: float = 0.75,
+) -> list[dict]:
+    """Return subtitle cues for ``result``, honoring the auto re-segment rule.
+
+    ``resegment=None`` = auto (raw for spaceless ja/zh); ``True`` re-cuts into
+    broadcast cues; ``False`` returns one cue per segment. Cue source shared by
+    ``to_srt``/``to_vtt`` and the API/jobs layer.
+    """
+    if _resolve_resegment(resegment, result):
+        return _resegment(
+            result,
+            max_chars_per_line=max_chars_per_line,
+            max_lines=max_lines,
+            max_duration=max_duration,
+            min_duration=min_duration,
+            gap_threshold=gap_threshold,
+        )
+    return _raw_cues(result)
+
+
 def to_srt(
     result: dict,
     *,
@@ -329,18 +363,15 @@ def to_srt(
     spaceless (ja/zh). ``True``/``False`` force the behavior; ``False`` is the
     legacy one-cue-per-segment output.
     """
-    resegment = _resolve_resegment(resegment, result)
-    if resegment:
-        cues = _resegment(
-            result,
-            max_chars_per_line=max_chars_per_line,
-            max_lines=max_lines,
-            max_duration=max_duration,
-            min_duration=min_duration,
-            gap_threshold=gap_threshold,
-        )
-    else:
-        cues = _raw_cues(result)
+    cues = build_cues(
+        result,
+        resegment=resegment,
+        max_chars_per_line=max_chars_per_line,
+        max_lines=max_lines,
+        max_duration=max_duration,
+        min_duration=min_duration,
+        gap_threshold=gap_threshold,
+    )
 
     blocks = []
     for index, cue in enumerate(cues, start=1):
@@ -364,18 +395,15 @@ def to_vtt(
     gap_threshold: float = 0.75,
 ) -> str:
     """Render ``result`` as a WebVTT string (``HH:MM:SS.mmm`` timestamps, ``\\n\\n`` cues)."""
-    resegment = _resolve_resegment(resegment, result)
-    if resegment:
-        cues = _resegment(
-            result,
-            max_chars_per_line=max_chars_per_line,
-            max_lines=max_lines,
-            max_duration=max_duration,
-            min_duration=min_duration,
-            gap_threshold=gap_threshold,
-        )
-    else:
-        cues = _raw_cues(result)
+    cues = build_cues(
+        result,
+        resegment=resegment,
+        max_chars_per_line=max_chars_per_line,
+        max_lines=max_lines,
+        max_duration=max_duration,
+        min_duration=min_duration,
+        gap_threshold=gap_threshold,
+    )
 
     def _vtt_ts(seconds: float | None) -> str:
         if seconds is None or seconds < 0:
@@ -398,6 +426,39 @@ def to_txt(result: dict, *, joiner: str = "\n") -> str:
     return joiner.join(
         ((seg.get("text") or "").strip()) for seg in result.get("segments", [])
     ).strip() + ("\n" if result.get("segments") else "")
+
+
+def romaji_cues(
+    result: dict,
+    *,
+    max_chars_per_line: int = 42,
+    max_lines: int = 2,
+    max_duration: float = 7.0,
+    min_duration: float = 1.0,
+    gap_threshold: float = 0.75,
+) -> list[dict]:
+    """Romaji subtitle cues for ``result``, or ``[]`` if unavailable / not romanizable.
+
+    Returns ``[]`` when the language isn't romanizable (non-ja), cutlet is not
+    installed, or romanization fails. Romaji is always re-segmented (Latin text),
+    so the 42-char wrap budget applies to the displayed (Latin) text.
+    """
+    lang = (result.get("language") or "").lower()
+    if lang not in ROMAJI_LANGUAGES or not is_cutlet_available():
+        return []
+    try:
+        rresult = romanize_result(result)
+    except Exception:
+        return []
+    return build_cues(
+        rresult,
+        resegment=True,
+        max_chars_per_line=max_chars_per_line,
+        max_lines=max_lines,
+        max_duration=max_duration,
+        min_duration=min_duration,
+        gap_threshold=gap_threshold,
+    )
 
 
 def write_outputs(

@@ -13,6 +13,7 @@ from typing import Any, Callable
 
 from . import config, outputs
 from .engine import TranscriptionEngine
+from .romaji import is_cutlet_available, romanize_result
 
 JOBS_DIR = config.PROJECT_ROOT / "jobs"
 TRANSCRIPTS_DIR = config.PROJECT_ROOT / "transcripts"
@@ -127,11 +128,16 @@ class JobManager:
             return None
         result = job.result
         settings = job.settings
-        cues = outputs.resegment(
-            result,
+        limits = dict(
             max_chars_per_line=settings.get("max_chars_per_line", 42),
             max_lines=settings.get("max_lines", 2),
             max_duration=settings.get("max_duration", 7.0),
+        )
+        cues = outputs.build_cues(result, resegment=None, **limits)
+        romaji = (
+            outputs.romaji_cues(result, **limits)
+            if outputs._resolve_romaji(settings.get("romaji"), result)
+            else []
         )
         speakers = sorted(
             {c["speaker"] for c in cues if c.get("speaker")} | {s.get("speaker") for s in result["segments"] if s.get("speaker")} | set()
@@ -150,6 +156,7 @@ class JobManager:
             "avg_confidence": avg_conf,
             "segments": result["segments"],
             "cues": cues,
+            "romaji_cues": romaji,
         }
 
     def cancel(self, job_id: str) -> bool:
@@ -189,15 +196,22 @@ class JobManager:
             TRANSCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
             s = job.settings
             seg = dict(
-                resegment=True,
                 max_chars_per_line=s.get("max_chars_per_line", 42),
                 max_lines=s.get("max_lines", 2),
                 max_duration=s.get("max_duration", 7.0),
             )
-            (TRANSCRIPTS_DIR / f"{job.id}.srt").write_text(outputs.to_srt(result, **seg), encoding="utf-8")
-            (TRANSCRIPTS_DIR / f"{job.id}.vtt").write_text(outputs.to_vtt(result, **seg), encoding="utf-8")
+            (TRANSCRIPTS_DIR / f"{job.id}.srt").write_text(outputs.to_srt(result, resegment=None, **seg), encoding="utf-8")
+            (TRANSCRIPTS_DIR / f"{job.id}.vtt").write_text(outputs.to_vtt(result, resegment=None, **seg), encoding="utf-8")
             (TRANSCRIPTS_DIR / f"{job.id}.txt").write_text(outputs.to_txt(result), encoding="utf-8")
             (TRANSCRIPTS_DIR / f"{job.id}.json").write_text(outputs.to_json(result), encoding="utf-8")
+            if outputs._resolve_romaji(s.get("romaji"), result) and is_cutlet_available():
+                try:
+                    (TRANSCRIPTS_DIR / f"{job.id}.romaji.srt").write_text(
+                        outputs.to_srt(romanize_result(result), resegment=True, **seg),
+                        encoding="utf-8",
+                    )
+                except Exception:
+                    traceback.print_exc()
         except Exception:
             traceback.print_exc()
 

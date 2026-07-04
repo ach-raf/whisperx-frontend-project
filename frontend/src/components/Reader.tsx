@@ -29,13 +29,18 @@ export function Reader() {
   const [playing, setPlaying] = useState(false);
   const [query, setQuery] = useState("");
   const [clean, setClean] = useState(false);
+  const [romajiView, setRomajiView] = useState(false);
 
   const { data: t } = useQuery({ queryKey: ["transcript", jobId], queryFn: () => api.transcript(jobId!), enabled: !!jobId });
 
   const cues = useMemo(() => t?.cues ?? [], [t]);
-  // 1:1 with `cues` so active-index alignment holds; only line text is cleaned.
-  const viewCues = useMemo(() => (clean ? cues.map(cleanCue) : cues), [cues, clean]);
-  const activeIdx = useMemo(() => activeCueAt(cues, time), [cues, time]);
+  const romajiCues = useMemo(() => t?.romaji_cues ?? [], [t]);
+  const showRomaji = romajiCues.length > 0;
+  // displayed cue stream: romaji when toggled on and available, else the primary cues
+  const baseCues = romajiView && showRomaji ? romajiCues : cues;
+  // 1:1 with `baseCues` so active-index alignment holds; only line text is cleaned.
+  const viewCues = useMemo(() => (clean ? baseCues.map(cleanCue) : baseCues), [baseCues, clean]);
+  const activeIdx = useMemo(() => activeCueAt(baseCues, time), [baseCues, time]);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const all = viewCues.map((c, i) => ({ c, i }));
@@ -70,7 +75,7 @@ export function Reader() {
   async function copyText() {
     const txt = clean
       ? cuesToTxt(viewCues)
-      : await (await fetch(api.downloadUrl(jobId!, "txt"))).text();
+      : await (await fetch(api.downloadUrl(jobId!, "txt", romajiView))).text();
     await navigator.clipboard.writeText(txt);
   }
 
@@ -91,7 +96,7 @@ export function Reader() {
         <div>
           <h1 className="font-serif text-3xl text-amber">{languageName(t.language)}</h1>
           <div className="mono-num text-cream-muted text-xs uppercase tracking-wider">
-            <Timecode seconds={t.duration} /> · {t.cues.length} cues · {t.diarized ? `${t.speakers.length} speakers` : "no diarization"}
+            <Timecode seconds={t.duration} /> · {baseCues.length} cues · {t.diarized ? `${t.speakers.length} speakers` : "no diarization"}
             {t.avg_confidence != null && ` · ${Math.round(t.avg_confidence * 100)}% conf`}
           </div>
         </div>
@@ -116,7 +121,7 @@ export function Reader() {
               <Download className="inline w-4 h-4 mr-1" />{f}
             </GhostButton>
           ) : (
-            <a key={f} href={api.downloadUrl(jobId!, f)} download>
+            <a key={f} href={api.downloadUrl(jobId!, f, romajiView)} download>
               <GhostButton><Download className="inline w-4 h-4 mr-1" />{f}</GhostButton>
             </a>
           )
@@ -125,6 +130,12 @@ export function Reader() {
           <input type="checkbox" className="accent-amber w-4 h-4" checked={clean} onChange={(e) => setClean(e.target.checked)} />
           clean [speaker] tags
         </label>
+        {showRomaji && (
+          <label className="flex items-center gap-2 ml-1 cursor-pointer select-none text-amber text-xs uppercase tracking-wider">
+            <input type="checkbox" className="accent-amber w-4 h-4" checked={romajiView} onChange={(e) => setRomajiView(e.target.checked)} />
+            romaji
+          </label>
+        )}
       </div>
 
       {/* search */}

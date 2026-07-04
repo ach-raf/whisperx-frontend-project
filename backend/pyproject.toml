@@ -14,7 +14,7 @@ dependencies = [
 ui = ["streamlit"]
 api = ["fastapi", "uvicorn[standard]", "python-multipart", "sse-starlette"]
 romaji = ["cutlet", "fugashi", "unidic"]
-dev = ["pytest"]
+dev = ["pytest", "httpx"]
 
 [project.scripts]
 whisperx-transcribe = "whisperx_project.cli:main"

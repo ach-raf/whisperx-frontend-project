@@ -94,6 +94,10 @@ export function Deck() {
             <span className="text-cream">Word alignment</span>
           </label>
           <label className="flex items-center gap-2">
+            <input type="checkbox" checked={settings.romaji} onChange={(e) => setSettings({ romaji: e.target.checked })} />
+            <span className="text-cream">Romaji (Japanese)</span>
+          </label>
+          <label className="flex items-center gap-2">
             <span className="mono-num text-cream-muted text-xs">max chars/line</span>
             <input type="number" className="w-20 bg-raised border border-rim rounded px-2 py-1 text-cream" value={settings.max_chars_per_line}
               onChange={(e) => setSettings({ max_chars_per_line: Number(e.target.value) })} />

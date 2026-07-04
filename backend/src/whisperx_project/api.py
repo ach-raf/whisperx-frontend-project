@@ -17,8 +17,17 @@ from sse_starlette.sse import EventSourceResponse
 
 from . import config, models, outputs
 from .jobs import JOBS_DIR, manager
+from .romaji import is_cutlet_available, romanize_result
 
 ALLOWED_EXTS = {".wav", ".mp3", ".m4a", ".flac", ".aac", ".ogg", ".mp4", ".mkv", ".mov", ".webm"}
+
+
+def _romaji_choice(raw: str) -> bool | None:
+    """Form value -> resolver input: 'auto' -> None (on for ja); truthy -> True; else False."""
+    s = (raw or "").strip().lower()
+    if s in ("", "auto", "none", "null"):
+        return None
+    return s in ("true", "1", "on", "yes")
 
 app = FastAPI(title="WhisperX Studio", version="0.1.0")
 app.add_middleware(
@@ -75,6 +84,7 @@ async def create_job(
     max_lines: int = Form(2),
     max_duration: float = Form(7.0),
     batch_size: int = Form(16),
+    romaji: str = Form("auto"),
 ) -> dict:
     ext = Path(file.filename or "").suffix.lower()
     if ext not in ALLOWED_EXTS:
@@ -107,6 +117,7 @@ async def create_job(
             "max_lines": max_lines,
             "max_duration": max_duration,
             "batch_size": batch_size,
+            "romaji": _romaji_choice(romaji),
         },
     )
     return {"jobId": job.id}
@@ -167,20 +178,37 @@ def job_audio(job_id: str):
 
 
 @router.get("/jobs/{job_id}/download")
-def job_download(job_id: str, fmt: str = Query("srt")):
+def job_download(job_id: str, fmt: str = Query("srt"), romaji: bool = Query(False)):
     job = manager.get(job_id)
     if not job or not job.result:
         raise HTTPException(404, "result not available")
     result = job.result
     s = job.settings
     base = Path(job.original_name).stem or "transcript"
+    limits = dict(
+        max_chars_per_line=s.get("max_chars_per_line", 42),
+        max_lines=s.get("max_lines", 2),
+        max_duration=s.get("max_duration", 7.0),
+    )
+    if romaji:
+        # romaji is Latin text -> always re-segmented (wrapped)
+        if not is_cutlet_available():
+            raise HTTPException(
+                409, "romaji unavailable: install cutlet fugashi unidic && python -m unidic download"
+            )
+        try:
+            result = romanize_result(result)
+        except Exception as exc:
+            raise HTTPException(409, f"romaji failed: {exc}")
+        base = f"{base}.romaji"
+        seg: bool | None = True
+    else:
+        seg = None  # auto: raw cues for spaceless ja/zh, re-segmented otherwise
     if fmt == "srt":
-        body = outputs.to_srt(result, resegment=True, max_chars_per_line=s.get("max_chars_per_line", 42),
-                              max_lines=s.get("max_lines", 2), max_duration=s.get("max_duration", 7.0))
+        body = outputs.to_srt(result, resegment=seg, **limits)
         return PlainTextResponse(body, headers={"Content-Disposition": f'attachment; filename="{base}.srt"'})
     if fmt == "vtt":
-        body = outputs.to_vtt(result, resegment=True, max_chars_per_line=s.get("max_chars_per_line", 42),
-                              max_lines=s.get("max_lines", 2), max_duration=s.get("max_duration", 7.0))
+        body = outputs.to_vtt(result, resegment=seg, **limits)
         return PlainTextResponse(body, headers={"Content-Disposition": f'attachment; filename="{base}.vtt"'})
     if fmt == "txt":
         body = outputs.to_txt(result)
