@@ -52,11 +52,17 @@ class TranscriptionEngine:
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
+            # Pass `language` so whisperx pre-builds the tokenizer at load time.
+            # Without it, load_model logs "No language specified, language will
+            # be detected for each audio file" even when the user picked one —
+            # the language was only being honored at transcribe() time. When
+            # self.language is None (auto-detect) this matches the old behavior.
             self._asr = whisperx.load_model(
                 self.model_key,
                 self.device,
                 compute_type=self.compute_type,
                 download_root=str(config.MODELS_ASR),
+                language=self.language,
             )
         self._align_model = None
         self._align_meta = None
